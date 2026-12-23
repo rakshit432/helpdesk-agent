@@ -12,7 +12,7 @@ jobs:
         run: |
           for i in $(seq 60); do curl -fsS localhost:8000/api/config && exit 0; sleep 3; done
           docker compose logs; exit 1
-      - name: 10 test questions
+      - name: Test questions
         run: docker compose exec -T app python -m scripts.evaluate
       - name: Automated tests
         run: docker compose exec -T app python -m pytest -q
