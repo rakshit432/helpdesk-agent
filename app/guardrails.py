@@ -47,10 +47,16 @@ def redact(text: str) -> str:
 CITATION = re.compile(r"\s*\[([a-z-]+ §\d+)\]")
 
 
+def _clean_brackets(match: re.Match) -> str:
+    """Models write citations in many styles: 【a-policy §1】, [a‑policy §1; b-policy §2], [a-policy.md, § 1]."""
+    inner = re.sub(r"[\u2010-\u2015]", "-", re.sub(r"\s", " ", match[1]))
+    found = re.findall(r"([a-z]+(?:-[a-z]+)*)(?:\.md)?[ ,:]*§+ ?(\d+)", inner)
+    return " ".join(f"[{doc} §{number}]" for doc, number in found) or match[0]
+
+
 def check_answer(answer: str, seen_refs: set[str], used_records: bool) -> tuple[str, list[str]]:
     """Keep only citations that were really retrieved. An answer with no evidence becomes a refusal."""
-    answer = re.sub(r"【([^】]*)】", r"[\1]", answer)
-    answer = re.sub(r"\[([a-z-]+)(?:\.md)?[ ,]*§\s*(\d+)\]", r"[\1 §\2]", answer)
+    answer = re.sub(r"[\[【]([^\]】]*§[^\]】]*)[\]】]", _clean_brackets, answer)
     answer = CITATION.sub(lambda m: m[0] if m[1] in seen_refs else "", answer).strip()
     refs = list(dict.fromkeys(CITATION.findall(answer)))
     if not answer or not (refs or used_records):

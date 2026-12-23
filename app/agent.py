@@ -1,7 +1,8 @@
 """LangGraph agent.
 
 guard_input -> think <-> act -> guard_output
-     |                              |
+     |             ^                |
+     |             +-- no source? --+   (one retry)
      +---- blocked ----> END <------+
 """
 import asyncio
@@ -29,6 +30,7 @@ class State(TypedDict, total=False):
     refs: set[str]        # policy sections retrieved for this question
     used_records: bool    # did an employee-record tool return something?
     rounds: int
+    retried: bool         # the model gets one second chance to cite a source
     steps: list[str]      # shown in the UI and the test report
     blocked: bool
     answer: str
@@ -49,9 +51,9 @@ async def guard_input(s: State) -> dict:
         return {"blocked": True, "answer": guardrails.INJECTION_REPLY, "citations": [],
                 "steps": ["Input guard: blocked as prompt injection"]}
     tools = [SEARCH_TOOL] + [as_llm_tool(t) for t in (await s["mcp"].list_tools()).tools]
-    return {"blocked": False, "tools": tools, "refs": set(), "used_records": False, "rounds": 0,
+    return {"blocked": False, "tools": tools, "refs": set(), "used_records": False, "rounds": 0, "retried": False,
             "steps": ["Input guard: passed"],
-            "messages": [{"role": "system", "content": llm.SYSTEM},
+            "messages": [{"role": "system", "content": llm.system_prompt()},
                          {"role": "user", "content": guardrails.redact(s["question"])}]}
 
 
@@ -92,6 +94,9 @@ async def act(s: State) -> dict:
 async def guard_output(s: State) -> dict:
     raw = s["messages"][-1].get("content", "")
     answer, citations = guardrails.check_answer(raw, s["refs"], s["used_records"])
+    if answer == guardrails.REFUSAL and not s["retried"]:
+        return {"retried": True, "answer": "", "messages": s["messages"] + [{"role": "user", "content": llm.RETRY}],
+                "steps": s["steps"] + ["Output guard: no valid source, asked the model to check again"]}
     note = ("no evidence, refused" if answer == guardrails.REFUSAL
             else "personal data redacted" if "REDACTED]" in answer else "passed")
     return {"answer": answer, "citations": citations, "steps": s["steps"] + [f"Output guard: {note}"]}
@@ -107,7 +112,7 @@ def build():
         "think", lambda s: "act" if s["messages"][-1].get("tool_calls") and s["rounds"] < MAX_TOOL_ROUNDS
         else "guard_output", ["act", "guard_output"])
     g.add_edge("act", "think")
-    g.add_edge("guard_output", END)
+    g.add_conditional_edges("guard_output", lambda s: END if s["answer"] else "think", [END, "think"])
     return g.compile()
 
 

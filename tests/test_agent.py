@@ -87,6 +87,21 @@ def test_invented_citation_is_refused(monkeypatch):
     assert run("How much leave?")["answer"] == guardrails.REFUSAL
 
 
+def test_uncited_answer_gets_one_retry(monkeypatch):
+    fake_model(monkeypatch, tool("search_policies", query="stolen laptop"),
+               {"role": "assistant", "content": "Within 4 hours."},
+               {"role": "assistant", "content": "Within 4 hours. [it-security-policy §4]"})
+    r = run("My laptop was stolen. How fast must I report it?")
+    assert r["citations"] == ["it-security-policy §4"]
+
+
+@pytest.mark.parametrize("cite", [
+    "【leave-policy §1】", "[leave\u2011policy\u202f§1]", "[leave-policy.md, § 1]", "[leave-policy §1; expense-policy §2]"])
+def test_citation_styles(cite):
+    answer, refs = guardrails.check_answer(f"24 days {cite}.", {"leave-policy §1"}, False)
+    assert refs == ["leave-policy §1"] and answer == "24 days [leave-policy §1]."
+
+
 def test_model_leaking_pii_is_redacted(monkeypatch):
     fake_model(monkeypatch, tool("get_leave_balance"), {"role": "assistant", "content": "PAN AAAPS0102B"})
     assert run("my leave")["answer"] == "PAN [PAN REDACTED]"
