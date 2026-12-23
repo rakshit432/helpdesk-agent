@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lumora Helpdesk</title>
+<style>
+  :root { --ink:#1d2b2a; --soft:#5b6b69; --line:#d5dedb; --bg:#f3f6f4; --card:#fff; --accent:#0b6b5c; --stop:#b23a2e; }
+  * { box-sizing:border-box } 
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif; height:100dvh; display:flex; flex-direction:column }
+  header, form, #log { width:100%; max-width:760px; margin:0 auto; padding:16px }
+  header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; border-bottom:1px solid var(--line) }
+  h1 { font-size:20px; margin:0; flex:1 } 
+  label { color:var(--soft); font-size:14px }
+  select, input, button { font:inherit; color:inherit; border:1px solid var(--line); border-radius:8px; background:var(--card); padding:10px 12px; min-height:44px }
+  #log { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:12px }
+  .msg { max-width:85%; padding:12px 14px; border-radius:12px; background:var(--card); border:1px solid var(--line); overflow-wrap:anywhere }
+  .me { align-self:flex-end; background:var(--accent); border-color:var(--accent); color:#fff }
+  .blocked { border-color:var(--stop) }
+  .cites { margin-top:8px; font-size:14px; color:var(--accent) }
+  details { margin-top:8px; font-size:14px; color:var(--soft) } summary { cursor:pointer } ol { margin:4px 0 0; padding-left:20px }
+  form { display:flex; gap:8px; border-top:1px solid var(--line) } 
+  #q { flex:1; min-width:0 } 
+  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
+  .send { background:var(--accent); border-color:var(--accent); color:#fff }
+  #mic.on { background:var(--stop); border-color:var(--stop); color:#fff }
+  :focus-visible { outline:3px solid #6bb8aa; outline-offset:1px }
+  .tries { display:flex; flex-wrap:wrap; gap:8px } .tries button { font-size:14px; text-align:left }
+</style>
+</head>
+<body>
+<header><h1>Lumora Helpdesk</h1><label>Signed in as (demo) <select id="who"></select></label></header>
+<main id="log" aria-live="polite"><div class="tries" id="tries"></div></main>
+<form id="form">
+  <button type="button" id="mic">Speak</button>
+  <input id="q" aria-label="Your question" placeholder="Ask an HR or IT question" autocomplete="off" maxlength="1000">
+  <button class="send" id="send">Send</button>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+let mode = "offline", busy = false, recorder = null, recognizer = null;
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+function add(cls, text) { const d = el("div", "msg " + cls, text); $("log").append(d); d.scrollIntoView({block:"end"}); return d; }
+function setBusy(b) { busy = b; $("send").disabled = $("mic").disabled = b; }
+
+function show(box, r) {
+  box.textContent = r.answer.replace(/\s*\[[a-z-]+ §\d+\]/g, "");
+  if (r.blocked) box.classList.add("blocked");
+  if (r.citations.length) box.append(el("div", "cites", "Source: " + r.citations.join(", ")));
+  const d = el("details"), list = el("ol");
+  d.append(el("summary", "", "How I got this"), list);
+  r.steps.forEach(s => list.append(el("li", "", s)));
+  box.append(d); box.scrollIntoView({block:"end"});
+}
+function speak(text) {
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/\s*\[[^\]]+§\d+\]/g, "").replace(/\[(\w+) REDACTED\]/g, "$1 hidden"));
+  u.lang = "en-IN"; speechSynthesis.speak(u);
+}
+async function call(url, opts) {
+  const r = await fetch(url, opts), data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong. Try again.");
+  return data;
+}
+async function askText(q, spoken) {
+  if (busy) return;
+  setBusy(true); $("tries")?.remove(); add("me", q);
+  const box = add("", "Checking...");
+  try {
+    const r = await call("/api/ask", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({question:q, requester_id:$("who").value})});
+    show(box, r); if (spoken) speak(r.answer);
+  } catch (e) { box.textContent = e.message; }
+  setBusy(false);
+}
+async function askAudio(blob) {
+  setBusy(true); $("tries")?.remove();
+  const mine = add("me", "Transcribing..."), box = add("", "Checking...");
+  const f = new FormData();
+  f.append("audio", blob, blob.type.includes("mp4") ? "speech.mp4" : "speech.webm"); f.append("requester_id", $("who").value);
+  try { const r = await call("/api/voice", {method:"POST", body:f}); mine.textContent = r.transcript; show(box, r); speak(r.answer); }
+  catch (e) { mine.textContent = "Voice message"; box.textContent = e.message; }
+  setBusy(false);
+}
+function micState(on) { $("mic").classList.toggle("on", on); $("mic").textContent = on ? "Stop" : "Speak"; }
+
+$("mic").onclick = async () => {
+  window.speechSynthesis?.cancel();
+  if (recorder) return recorder.stop();
+  if (recognizer) return recognizer.stop();
+  if (mode === "llm") {                       // record, then Whisper on the server
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({audio:true}); }
+    catch { return add("", "Allow microphone access to ask by voice."); }
+    const parts = []; recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => parts.push(e.data);
+    recorder.onstop = () => { const type = recorder.mimeType; stream.getTracks().forEach(t => t.stop()); recorder = null; micState(false); askAudio(new Blob(parts, {type})); };
+    recorder.start(); micState(true);
+  } else {                                    // no API key: the browser's own speech recognition
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return add("", "Voice without an API key needs Chrome or Edge.");
+    recognizer = new SR(); recognizer.lang = "en-IN";
+    recognizer.onresult = e => askText(e.results[0][0].transcript, true);
+    recognizer.onerror = () => add("", "I didn't catch that. Try again.");
+    recognizer.onend = () => { recognizer = null; micState(false); };
+    recognizer.start(); micState(true);
+  }
+};
+$("form").onsubmit = e => { e.preventDefault(); const q = $("q").value.trim(); if (q && !busy) { $("q").value = ""; askText(q, false); } };
+["How many annual leave days do I have left?", "How many sick days before I need a medical certificate?", "When is my laptop due for replacement?", "Raise a ticket for VPN not connecting"]
+  .forEach(t => { const b = el("button", "", t); b.type = "button"; b.onclick = () => askText(t, false); $("tries").append(b); });
+call("/api/config").then(c => { mode = c.mode;
+  c.people.forEach(p => { const o = el("option", "", `${p.name} (${p.id}${p.role === "hr" ? ", HR" : ""})`); o.value = p.id; $("who").append(o); });
+  $("who").value = "E102"; }).catch(e => add("", e.message));
+</script>
+</body>
+</html>
