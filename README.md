@@ -89,6 +89,8 @@ Answered by: openai/gpt-oss-120b. Embeddings: bge.
 
 Rerun them and refresh these tables: `docker compose exec app python -m scripts.evaluate`
 
+Watch it answer live, one question at a time: `docker compose exec app python -m scripts.demo`
+
 There are also automated tests for access control, redaction, spoofed identity, invented citations and endless tool loops: `python -m pytest`.
 
 ## Run without Docker
