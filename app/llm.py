@@ -29,25 +29,44 @@ def system_prompt() -> str:
     return f"{SYSTEM}\n- Today is {date.today():%d %B %Y}. Say so when a date in a record has already passed."
 
 
+class UsageLimit(Exception):
+    """The provider's limit won't clear within a few seconds."""
+
+
+models_used: set[str] = set()  # so the evaluation can report which model really answered
+
+
 async def _post(path: str, **kwargs) -> dict:
-    """POST to the API. Waits and retries on rate limits and server errors."""
+    """POST to the API. Retries short waits. Raises UsageLimit instead of hanging on long ones."""
     async with httpx.AsyncClient(timeout=60) as client:
         for attempt in range(4):
             r = await client.post(f"{config.LLM_BASE_URL}{path}",
                                   headers={"Authorization": f"Bearer {config.LLM_API_KEY}"}, **kwargs)
             if (r.status_code != 429 and r.status_code < 500) or attempt == 3:
                 break
-            wait = r.headers.get("retry-after", "")
-            await asyncio.sleep(min(float(wait) if wait.replace(".", "", 1).isdigit() else 2 ** attempt, 30))
+            header = r.headers.get("retry-after", "")
+            wait = float(header) if header.replace(".", "", 1).isdigit() else 2 ** attempt
+            if wait > 10:
+                break
+            await asyncio.sleep(wait)
+    if r.status_code == 429:
+        raise UsageLimit(r.text[:300])
     r.raise_for_status()
     return r.json()
 
 
 async def chat_llm(messages: list[dict], tools: list[dict]) -> dict:
     """Any OpenAI-compatible API works: Groq, OpenAI, Gemini, or a local server."""
-    data = await _post("/chat/completions", json={
-        "model": config.LLM_MODEL, "temperature": 0, "messages": messages,
-        "tools": tools, "tool_choice": "auto"})
+    body = {"temperature": 0, "messages": messages, "tools": tools, "tool_choice": "auto"}
+    model = config.LLM_MODEL
+    try:
+        data = await _post("/chat/completions", json={"model": model, **body})
+    except UsageLimit:
+        if not config.LLM_FALLBACK_MODEL:
+            raise
+        model = config.LLM_FALLBACK_MODEL
+        data = await _post("/chat/completions", json={"model": model, **body})
+    models_used.add(model)
     m = data["choices"][0]["message"]
     out = {"role": "assistant", "content": m.get("content") or ""}
     if m.get("tool_calls"):

@@ -113,6 +113,28 @@ def test_endless_tool_calls_stop(monkeypatch):
     assert r["answer"] == guardrails.REFUSAL and sum("Policy search" in s for s in r["steps"]) == 4
 
 
+def test_fallback_model_when_limit_reached(monkeypatch):
+    tried = []
+
+    async def post(path, json):
+        tried.append(json["model"])
+        if len(tried) == 1:
+            raise llm.UsageLimit
+        return {"choices": [{"message": {"content": "ok"}}]}
+    monkeypatch.setattr(llm, "_post", post)
+    assert asyncio.run(llm.chat_llm([], []))["content"] == "ok"
+    assert tried == [config.LLM_MODEL, config.LLM_FALLBACK_MODEL]
+
+
+def test_long_limit_fails_fast(monkeypatch):
+    class Client(llm.httpx.AsyncClient):
+        async def post(self, *_, **__):
+            return llm.httpx.Response(429, headers={"retry-after": "3600"})
+    monkeypatch.setattr(llm.httpx, "AsyncClient", Client)
+    with pytest.raises(llm.UsageLimit):
+        asyncio.run(llm._post("/chat/completions", json={}))
+
+
 def test_llm_and_whisper_requests(monkeypatch):
     """Runs the real HTTP code against a small local stand-in for the API."""
     seen, limited = [], []

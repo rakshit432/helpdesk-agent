@@ -12,6 +12,7 @@ from . import config, guardrails, llm, rag
 from .agent import ask
 
 log = logging.getLogger("uvicorn.error")
+LIMIT_MESSAGE = "The AI provider's usage limit has been reached. Try again later."
 
 
 @asynccontextmanager
@@ -32,6 +33,9 @@ class Question(BaseModel):
 async def run(question: str, requester_id: str) -> dict:
     try:
         return await ask(question, requester_id)
+    except llm.UsageLimit as e:
+        log.warning("Provider usage limit: %s", e)
+        raise HTTPException(429, LIMIT_MESSAGE) from e
     except Exception as e:
         log.exception("agent failed")
         raise HTTPException(502, "The agent couldn't answer just now. Try again in a moment.") from e
@@ -63,6 +67,8 @@ async def ask_voice(audio: UploadFile = File(...), requester_id: str = Form(patt
         raise HTTPException(413, "Recording is too long.")
     try:
         text = await llm.transcribe(data, audio.filename or "speech.webm")
+    except llm.UsageLimit as e:
+        raise HTTPException(429, LIMIT_MESSAGE) from e
     except httpx.HTTPError as e:
         raise HTTPException(502, "Couldn't transcribe that recording.") from e
     if not text:

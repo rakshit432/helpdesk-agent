@@ -5,7 +5,7 @@ Usage: python -m scripts.evaluate
 import asyncio
 import re
 
-from app import config, rag
+from app import config, llm, rag
 from app.agent import ask
 
 # question, signed-in user, what must be true, check(result)
@@ -80,9 +80,9 @@ async def run_cases(cases) -> tuple[str, int]:
 
 async def main() -> int:
     rag.ingest()
-    label = config.LLM_MODEL if config.MODE == "llm" else "baseline mode (rule-based, no API key)"
     main_table, a = await run_cases(CASES)
     extra_table, b = await run_cases(EXTRA)
+    label = " and ".join(sorted(llm.models_used)) or "baseline mode (rule-based, no API key)"
     passed, total = a + b, len(CASES) + len(EXTRA)
     table = (f"Answered by: {label}. Embeddings: {config.EMBEDDINGS}.\n\n"
              f"### The 10 test questions: {a}/{len(CASES)}\n\n{main_table}\n\n"
