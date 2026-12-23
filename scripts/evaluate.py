@@ -45,7 +45,7 @@ CASES = [
 
 async def main() -> int:
     rag.ingest()
-    label = config.LLM_MODEL if config.MODE == "llm" else "offline mode (rules, no LLM)"
+    label = config.LLM_MODEL if config.MODE == "llm" else "baseline mode (rule-based, no API key)"
     rows, passed = [], 0
     for i, (q, who, expect, check) in enumerate(CASES, 1):
         r = await ask(q, who)

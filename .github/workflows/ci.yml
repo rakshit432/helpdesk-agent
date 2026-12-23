@@ -1,0 +1,18 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose up --build -d
+      - name: Wait for the app
+        run: |
+          for i in $(seq 60); do curl -fsS localhost:8000/api/config && exit 0; sleep 3; done
+          docker compose logs; exit 1
+      - name: 10 test questions
+        run: docker compose exec -T app python -m scripts.evaluate
+      - name: Automated tests
+        run: docker compose exec -T app python -m pytest -q

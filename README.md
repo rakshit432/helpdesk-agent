@@ -1,5 +1,7 @@
 # HR/IT Helpdesk Agent
 
+[![CI](https://github.com/rakshit432/helpdesk-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/rakshit432/helpdesk-agent/actions/workflows/ci.yml)
+
 An agent that answers HR and IT questions from company policies, looks up employee records through an MCP server, and works by text or voice. The company, policies and people are made up.
 
 ## Run it
@@ -13,7 +15,7 @@ docker compose up --build
 
 Open http://localhost:8000 and pick who you are signed in as. The first start downloads a small embedding model.
 
-Without a key, the app runs in offline mode: the same graph, tools and guardrails, with simple rules in place of the LLM.
+Without a key, the app runs in baseline mode: the same graph, tools and guardrails, with simple rules in place of the LLM. Anyone can try it, and CI can test it, without an API key.
 
 ## How it works
 
@@ -48,8 +50,10 @@ answer + sources (read aloud for voice questions)
 
 ## Test questions
 
+The line above the table shows which model produced these answers. With `LLM_API_KEY` set, the same command records the LLM's answers.
+
 <!-- results -->
-Answered by: offline mode (rules, no LLM). Embeddings: hash. Result: 10/10.
+Answered by: baseline mode (rule-based, no API key). Embeddings: hash. Result: 10/10.
 
 | # | Question | Signed in as | Expected | Answer | Result |
 |---|---|---|---|---|---|
